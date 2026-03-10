@@ -116,17 +116,28 @@ export class LLMClient {
     }
   }
 
-  private getTools() {
+  private getTools(): ToolSet | undefined {
     if (!this.sandbox || !this.sandbox.pythonAvailable) return undefined;
 
     const sandbox = this.sandbox;
+    const files = sandbox.listFiles();
+
+    let description = `Execute Python code in a sandboxed environment with pandas, numpy, scipy, openpyxl, xlrd, and requests available. \
+Use for data analysis, calculations, and file processing. \
+Each execution is independent -- always re-import libraries and re-read files. \
+Use print() to output results -- there is no auto-display. \
+Only access files in the current working directory. Never use absolute paths or path traversal (..). \
+Do not access environment variables, system files, or user home directories. \
+Do not open network connections unless the user explicitly asks. \
+Do not spawn subprocesses or use os.system/subprocess.`;
+
+    if (files.length > 0) {
+      description += ` Available files in working directory: [${files.join(", ")}].`;
+    }
 
     return {
       execute_python: tool({
-        description:
-          "Execute Python code in a sandboxed environment. " +
-          "Variables persist between calls. " +
-          "Use for data analysis, calculations, and file processing.",
+        description,
         inputSchema: jsonSchema<{ code: string }>({
           type: "object" as const,
           properties: {
@@ -239,10 +250,6 @@ export class LLMClient {
     }
 
     const systemPrompt = this.buildSystemPrompt(pageUrl, pageText);
-    const sandboxFiles = this.sandbox?.listFiles() ?? [];
-    console.log(
-      `[llm] System prompt built. Sandbox files: [${sandboxFiles.join(", ")}], pythonAvailable: ${this.sandbox?.pythonAvailable}`
-    );
 
     const systemMessage: CoreMessage = {
       role: "system",
@@ -263,25 +270,7 @@ export class LLMClient {
     ];
 
     if (this.sandbox?.pythonAvailable) {
-      const files = this.sandbox.listFiles();
-
-      parts.push(
-        "\n## Python Code Execution",
-        "You have a sandboxed Python environment with these packages: pandas, numpy, scipy, openpyxl, xlrd, requests.",
-        "Use the execute_python tool for data analysis, calculations, and file processing.",
-        "Variables persist between calls within the same session.",
-        "Always use print() to output results -- there is no auto-display."
-      );
-
-      if (files.length > 0) {
-        parts.push(
-          `\n## User's Uploaded Files`,
-          `The user has uploaded these files: ${files.join(", ")}`,
-          "IMPORTANT: When the user refers to 'the file', 'the attachment', 'uploaded file', or 'the data', they mean these files.",
-          "These files are in the current working directory. Access them by filename (e.g., pd.read_excel('sample_excel_file.xlsx')).",
-          "Always use execute_python to read and process these files. Do NOT ask the user to re-upload or provide data manually."
-        );
-      }
+      parts.push("You have a Python code execution tool available, use it to read files uploaded by the user");
     }
 
     if (url) {
@@ -324,7 +313,7 @@ export class LLMClient {
       ...(tools
         ? {
           tools,
-          stopWhen: stepCountIs(5),
+          stopWhen: stepCountIs(10),
         }
         : {}),
     });

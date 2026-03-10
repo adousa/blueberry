@@ -166,6 +166,7 @@ function buildMacOSSandboxProfile(
     "/private/var/folders",
     "/private/tmp",
     "/private/etc/ssl",
+    "/private/etc/apache2",
     "/dev",
     "/System",
     "/bin",
@@ -246,7 +247,7 @@ ${subpathEntries}
 
 export function getSpawnConfig(
   pythonCmd: string,
-  runnerPath: string,
+  scriptPath: string,
   sandboxDir: string
 ): SpawnConfig {
   const env = getStrippedEnv(sandboxDir);
@@ -257,7 +258,7 @@ export function getSpawnConfig(
       const profile = buildMacOSSandboxProfile(sandboxDir, pythonCmd);
       return {
         command: "sandbox-exec",
-        args: ["-p", profile, pythonCmd, "-I", "-u", runnerPath],
+        args: ["-p", profile, pythonCmd, "-I", "-u", scriptPath],
         env,
         sandboxed: true,
       };
@@ -268,7 +269,7 @@ export function getSpawnConfig(
   // TODO: add support for Windows and linux
   return {
     command: pythonCmd,
-    args: ["-I", "-u", runnerPath],
+    args: ["-I", "-u", scriptPath],
     env,
     sandboxed: false,
   };

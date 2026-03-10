@@ -1,10 +1,11 @@
-import { spawn, type ChildProcess } from "child_process";
+import { spawn } from "child_process";
 import {
   mkdirSync,
   rmSync,
   writeFileSync,
   readdirSync,
   realpathSync,
+  unlinkSync,
 } from "fs";
 import { join, basename } from "path";
 import { tmpdir } from "os";
@@ -22,81 +23,19 @@ type ProgressStage =
   | "finding-python"
   | "creating-venv"
   | "installing-packages"
-  | "starting"
   | "ready"
   | "error";
 type ProgressListener = (stage: ProgressStage, detail?: string) => void;
 
-interface PendingRequest {
-  resolve: (result: ExecutionResult) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-}
-
 const EXECUTION_TIMEOUT_MS = 30_000;
-
-const RUNNER_PY = `
-import sys, json, io, traceback
-
-real_stdout = sys.stdout
-real_stderr = sys.stderr
-namespace = {"__builtins__": __builtins__}
-MAX_OUTPUT = 50000
-
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        cmd = json.loads(line)
-    except json.JSONDecodeError:
-        continue
-
-    if cmd.get("type") == "execute":
-        req_id = cmd.get("id", "")
-        code = cmd.get("code", "")
-
-        captured_out = io.StringIO()
-        captured_err = io.StringIO()
-        sys.stdout = captured_out
-        sys.stderr = captured_err
-
-        error = None
-        try:
-            exec(compile(code, "<sandbox>", "exec"), namespace)
-        except SystemExit:
-            pass
-        except Exception:
-            error = traceback.format_exc()
-        finally:
-            sys.stdout = real_stdout
-            sys.stderr = real_stderr
-
-        result = json.dumps({
-            "type": "result",
-            "id": req_id,
-            "stdout": captured_out.getvalue()[:MAX_OUTPUT],
-            "stderr": captured_err.getvalue()[:MAX_OUTPUT],
-            "error": error,
-        })
-        real_stdout.write(result + "\\n")
-        real_stdout.flush()
-
-    elif cmd.get("type") == "ping":
-        real_stdout.write(json.dumps({"type": "pong"}) + "\\n")
-        real_stdout.flush()
-`.trimStart();
+const MAX_OUTPUT = 50_000;
 
 export class PythonSandbox {
-  private child: ChildProcess | null = null;
   private sandboxDir: string;
   private sessionId: string;
-  private pending = new Map<string, PendingRequest>();
   private progressListeners: ProgressListener[] = [];
   private venvPython: string | null = null;
   private systemPythonFound = false;
-  private stdoutBuffer = "";
-  private ready = false;
   private initPromise: Promise<void>;
 
   constructor() {
@@ -127,97 +66,11 @@ export class PythonSandbox {
         this.emitProgress(stage as ProgressStage, detail);
       });
       console.log("[sandbox] Using venv Python:", this.venvPython);
+      this.emitProgress("ready");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error("[sandbox] Failed to set up venv:", msg);
       this.emitProgress("error", `Failed to set up Python environment: ${msg}`);
-    }
-  }
-
-  private async ensureProcess(): Promise<void> {
-    await this.initPromise;
-
-    if (this.child && !this.child.killed) return;
-    if (!this.venvPython) return;
-
-    const runnerPath = join(this.sandboxDir, "__runner__.py");
-    writeFileSync(runnerPath, RUNNER_PY);
-
-    const config = getSpawnConfig(this.venvPython, runnerPath, this.sandboxDir);
-
-    this.emitProgress("starting");
-    console.log(
-      `[sandbox] Spawning (sandboxed=${config.sandboxed}): ${config.command} ${config.args.slice(0, 3).join(" ")} ...`
-    );
-
-    this.child = spawn(config.command, config.args, {
-      cwd: this.sandboxDir,
-      env: config.env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-
-    this.stdoutBuffer = "";
-
-    this.child.stdout!.on("data", (chunk: Buffer) => {
-      this.stdoutBuffer += chunk.toString();
-      this.processStdoutBuffer();
-    });
-
-    this.child.stderr!.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
-      if (text.trim()) {
-        console.log("[sandbox-stderr]", text.trimEnd());
-      }
-    });
-
-    this.child.on("exit", (code, signal) => {
-      console.log(
-        `[sandbox] Python process exited: code=${code}, signal=${signal}`
-      );
-      this.child = null;
-      this.ready = false;
-      this.pending.forEach((req, id) => {
-        clearTimeout(req.timer);
-        req.reject(
-          new Error(`Python process exited unexpectedly (code ${code})`)
-        );
-        this.pending.delete(id);
-      });
-    });
-
-    this.child.on("error", (err) => {
-      console.error("[sandbox] Failed to spawn Python:", err.message);
-      this.emitProgress("error", err.message);
-    });
-
-    this.ready = true;
-    this.emitProgress("ready");
-  }
-
-  private processStdoutBuffer(): void {
-    const lines = this.stdoutBuffer.split("\n");
-    this.stdoutBuffer = lines.pop() || "";
-
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const msg = JSON.parse(line);
-        if (msg.type === "result" && msg.id) {
-          const req = this.pending.get(msg.id);
-          if (req) {
-            clearTimeout(req.timer);
-            this.pending.delete(msg.id);
-            req.resolve({
-              stdout: msg.stdout || "",
-              stderr: msg.stderr || "",
-              error: msg.error || null,
-              executionTimeMs: 0,
-            });
-          }
-        }
-      } catch {
-        console.log("[sandbox-stdout]", line);
-      }
     }
   }
 
@@ -244,45 +97,92 @@ export class PythonSandbox {
       };
     }
 
-    await this.ensureProcess();
-    if (!this.child || !this.child.stdin) {
-      return {
-        stdout: "",
-        stderr: "",
-        error: "Failed to start Python process.",
-        executionTimeMs: 0,
-      };
-    }
+    const scriptId = randomUUID();
+    const scriptPath = join(this.sandboxDir, `__exec_${scriptId}.py`);
+    writeFileSync(scriptPath, code);
 
-    const id = randomUUID();
+    const config = getSpawnConfig(this.venvPython, scriptPath, this.sandboxDir);
     const startTime = Date.now();
 
-    return new Promise<ExecutionResult>((resolve, reject) => {
+    return new Promise<ExecutionResult>((resolve) => {
+      const child = spawn(config.command, config.args, {
+        cwd: this.sandboxDir,
+        env: config.env,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderr = "";
+      let killed = false;
+
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        if (this.child) {
-          this.child.kill("SIGKILL");
-          this.child = null;
-          this.ready = false;
+        killed = true;
+        child.kill("SIGKILL");
+      }, EXECUTION_TIMEOUT_MS);
+
+      child.stdout!.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString();
+        if (stdout.length > MAX_OUTPUT) {
+          stdout = stdout.slice(0, MAX_OUTPUT);
+          killed = true;
+          child.kill("SIGKILL");
+        }
+      });
+
+      child.stderr!.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+        if (stderr.length > MAX_OUTPUT) {
+          stderr = stderr.slice(0, MAX_OUTPUT);
+        }
+      });
+
+      child.on("close", (exitCode) => {
+        clearTimeout(timer);
+        try {
+          unlinkSync(scriptPath);
+        } catch {
+          /* best-effort cleanup */
+        }
+
+        const executionTimeMs = Date.now() - startTime;
+
+        if (killed) {
+          resolve({
+            stdout: stdout.slice(0, MAX_OUTPUT),
+            stderr: stderr.slice(0, MAX_OUTPUT),
+            error: `Execution timed out after ${EXECUTION_TIMEOUT_MS / 1000}s`,
+            executionTimeMs,
+          });
+          return;
+        }
+
+        resolve({
+          stdout: stdout.slice(0, MAX_OUTPUT),
+          stderr: stderr.slice(0, MAX_OUTPUT),
+          error:
+            exitCode !== 0
+              ? stderr.trim() || `Process exited with code ${exitCode}`
+              : null,
+          executionTimeMs,
+        });
+      });
+
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        try {
+          unlinkSync(scriptPath);
+        } catch {
+          /* best-effort cleanup */
         }
         resolve({
           stdout: "",
           stderr: "",
-          error: `Execution timed out after ${EXECUTION_TIMEOUT_MS / 1000}s`,
+          error: `Failed to start Python: ${err.message}`,
           executionTimeMs: Date.now() - startTime,
         });
-      }, EXECUTION_TIMEOUT_MS);
-
-      this.pending.set(id, {
-        resolve: (result) => {
-          resolve({ ...result, executionTimeMs: Date.now() - startTime });
-        },
-        reject,
-        timer,
       });
 
-      const cmd = JSON.stringify({ type: "execute", id, code }) + "\n";
-      this.child!.stdin!.write(cmd);
+      child.stdin!.end();
     });
   }
 
@@ -295,7 +195,7 @@ export class PythonSandbox {
   listFiles(): string[] {
     try {
       return readdirSync(this.sandboxDir).filter(
-        (f) => !f.startsWith("__") && f !== "__runner__.py"
+        (f) => !f.startsWith("__exec_") && f !== "__pycache__"
       );
     } catch {
       return [];
@@ -303,14 +203,6 @@ export class PythonSandbox {
   }
 
   async reset(): Promise<void> {
-    if (this.child) {
-      this.child.kill("SIGKILL");
-      this.child = null;
-      this.ready = false;
-    }
-    this.pending.forEach((req) => clearTimeout(req.timer));
-    this.pending.clear();
-
     try {
       rmSync(this.sandboxDir, { recursive: true, force: true });
     } catch {
@@ -324,12 +216,6 @@ export class PythonSandbox {
   }
 
   async destroy(): Promise<void> {
-    if (this.child) {
-      this.child.kill("SIGKILL");
-      this.child = null;
-    }
-    this.pending.forEach((req) => clearTimeout(req.timer));
-    this.pending.clear();
     try {
       rmSync(this.sandboxDir, { recursive: true, force: true });
     } catch {
@@ -338,7 +224,7 @@ export class PythonSandbox {
   }
 
   get isReady(): boolean {
-    return this.ready && this.venvPython !== null;
+    return this.venvPython !== null;
   }
 
   get pythonAvailable(): boolean {
