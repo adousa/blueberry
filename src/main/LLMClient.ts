@@ -32,7 +32,7 @@ interface StreamChunk {
 type LLMProvider = "openai" | "anthropic";
 
 const DEFAULT_MODELS: Record<LLMProvider, string> = {
-  openai: "gpt-4o-mini",
+  openai: "gpt-5-mini-2025-08-07",
   anthropic: "claude-3-5-sonnet-20241022",
 };
 
