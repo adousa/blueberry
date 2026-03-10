@@ -2,7 +2,7 @@ import { ElectronAPI } from "@electron-toolkit/preload";
 
 interface ChatRequest {
   message: string;
-  context: {
+  context?: {
     url: string | null;
     content: string | null;
     text: string | null;
@@ -23,11 +23,27 @@ interface TabInfo {
   isActive: boolean;
 }
 
+interface ToolCallEvent {
+  toolCallId: string;
+  toolName: string;
+  input: any;
+}
+
+interface ToolResultEvent {
+  toolCallId: string;
+  toolName: string;
+  output: any;
+}
+
 interface SidebarAPI {
   // Chat functionality
-  sendChatMessage: (request: ChatRequest) => Promise<void>;
+  sendChatMessage: (request: Partial<ChatRequest>) => Promise<void>;
+  clearChat: () => Promise<boolean>;
+  getMessages: () => Promise<any[]>;
   onChatResponse: (callback: (data: ChatResponse) => void) => void;
+  onMessagesUpdated: (callback: (messages: any[]) => void) => void;
   removeChatResponseListener: () => void;
+  removeMessagesUpdatedListener: () => void;
 
   // Page content access
   getPageContent: () => Promise<string | null>;
@@ -36,6 +52,23 @@ interface SidebarAPI {
 
   // Tab information
   getActiveTabInfo: () => Promise<TabInfo | null>;
+
+  // Sandbox file management
+  uploadFile: (name: string, data: number[]) => Promise<string>;
+  listSandboxFiles: () => Promise<string[]>;
+  clearSandbox: () => Promise<boolean>;
+
+  // Sandbox progress
+  onSandboxProgress: (
+    callback: (stage: string, detail?: string) => void
+  ) => void;
+  removeSandboxProgressListener: () => void;
+
+  // Sandbox tool events
+  onToolCall: (callback: (data: ToolCallEvent) => void) => void;
+  onToolResult: (callback: (data: ToolResultEvent) => void) => void;
+  removeToolCallListener: () => void;
+  removeToolResultListener: () => void;
 }
 
 declare global {
@@ -44,4 +77,3 @@ declare global {
     sidebarAPI: SidebarAPI;
   }
 }
-
