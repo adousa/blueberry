@@ -265,7 +265,7 @@ export function getSpawnConfig(
       // sandbox-exec not available, fall through
     }
   }
-
+  // TODO: add support for Windows and linux
   return {
     command: pythonCmd,
     args: ["-I", "-u", runnerPath],
