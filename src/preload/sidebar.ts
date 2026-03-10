@@ -54,7 +54,7 @@ const sidebarAPI = {
     electronAPI.ipcRenderer.invoke("get-active-tab-info"),
 
   // Sandbox file management
-  uploadFile: (name: string, data: number[]) =>
+  uploadFile: (name: string, data: Uint8Array) =>
     electronAPI.ipcRenderer.invoke("sandbox-upload-file", name, data),
 
   listSandboxFiles: () =>

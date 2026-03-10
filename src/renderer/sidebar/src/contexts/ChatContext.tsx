@@ -184,10 +184,14 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const uploadFiles = useCallback(
     async (files: File[]) => {
+      const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
       for (const file of files) {
+        if (file.size > MAX_FILE_SIZE) {
+          console.warn(`Skipping "${file.name}": exceeds 50 MB limit`);
+          continue;
+        }
         const buffer = await file.arrayBuffer();
-        const data = Array.from(new Uint8Array(buffer));
-        await window.sidebarAPI.uploadFile(file.name, data);
+        await window.sidebarAPI.uploadFile(file.name, new Uint8Array(buffer));
       }
       await refreshSandboxFiles();
     },

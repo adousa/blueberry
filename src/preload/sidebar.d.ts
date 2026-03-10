@@ -54,7 +54,7 @@ interface SidebarAPI {
   getActiveTabInfo: () => Promise<TabInfo | null>;
 
   // Sandbox file management
-  uploadFile: (name: string, data: number[]) => Promise<string>;
+  uploadFile: (name: string, data: Uint8Array) => Promise<string>;
   listSandboxFiles: () => Promise<string[]>;
   clearSandbox: () => Promise<boolean>;
 

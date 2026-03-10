@@ -276,12 +276,12 @@ export class EventManager {
 
     ipcMain.handle(
       "sandbox-upload-file",
-      async (_, name: string, dataArray: number[]) => {
+      async (_, name: string, data: Uint8Array) => {
         const safe = safeName(name);
         if (!safe || safe.startsWith(".")) {
           throw new Error("Invalid filename");
         }
-        const buffer = Buffer.from(dataArray);
+        const buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
         sandbox.addFile(safe, buffer);
         return safe;
       }
