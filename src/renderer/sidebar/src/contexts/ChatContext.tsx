@@ -1,22 +1,44 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import * as React from 'react'
+import { createContext, useContext, useEffect, useState, useCallback } from 'react'
 
-interface Message {
+export interface ToolCall {
+    toolCallId: string
+    toolName: string
+    input: any
+}
+
+export interface ExecutionResult {
+    stdout: string
+    stderr: string
+    error: string | null
+    executionTimeMs: number
+}
+
+export interface ToolExecution {
+    call: ToolCall
+    result?: ExecutionResult
+}
+
+export interface Message {
     id: string
-    role: 'user' | 'assistant'
+    role: 'user' | 'assistant' | 'tool'
     content: string
     timestamp: number
     isStreaming?: boolean
+    toolExecutions?: ToolExecution[]
 }
 
 interface ChatContextType {
     messages: Message[]
     isLoading: boolean
+    sandboxFiles: string[]
+    sandboxStage: string | null
+    sandboxDetail: string | undefined
 
-    // Chat actions
     sendMessage: (content: string) => Promise<void>
     clearChat: () => void
+    uploadFiles: (files: File[]) => Promise<void>
 
-    // Page content access
     getPageContent: () => Promise<string | null>
     getPageText: () => Promise<string | null>
     getCurrentUrl: () => Promise<string | null>
@@ -32,27 +54,107 @@ export const useChat = () => {
     return context
 }
 
+function convertCoreMessages(coreMessages: any[]): Message[] {
+    if (!Array.isArray(coreMessages)) return []
+
+    const messages: Message[] = []
+    const toolExecutionsByAssistant = new Map<number, ToolExecution[]>()
+
+    for (let i = 0; i < coreMessages.length; i++) {
+        const msg = coreMessages[i]
+        if (!msg || !msg.role) continue
+
+        if (msg.role === 'system') continue
+
+        if (msg.role === 'user') {
+            let text = ''
+            if (typeof msg.content === 'string') {
+                text = msg.content
+            } else if (Array.isArray(msg.content)) {
+                const textPart = msg.content.find((p: any) => p.type === 'text')
+                text = textPart?.text || ''
+            }
+            messages.push({
+                id: `msg-${i}`,
+                role: 'user',
+                content: text,
+                timestamp: Date.now(),
+            })
+        } else if (msg.role === 'assistant') {
+            let text = ''
+            const toolCalls: ToolCall[] = []
+
+            if (typeof msg.content === 'string') {
+                text = msg.content
+            } else if (Array.isArray(msg.content)) {
+                for (const part of msg.content) {
+                    if (part.type === 'text') {
+                        text += part.text || ''
+                    } else if (part.type === 'tool-call') {
+                        toolCalls.push({
+                            toolCallId: part.toolCallId,
+                            toolName: part.toolName,
+                            input: part.input || part.args,
+                        })
+                    }
+                }
+            }
+
+            const executions: ToolExecution[] = toolCalls.map(tc => ({ call: tc }))
+            const assistantIdx = messages.length
+
+            if (executions.length > 0) {
+                toolExecutionsByAssistant.set(assistantIdx, executions)
+            }
+
+            messages.push({
+                id: `msg-${i}`,
+                role: 'assistant',
+                content: text,
+                timestamp: Date.now(),
+                toolExecutions: executions.length > 0 ? executions : undefined,
+            })
+        } else if (msg.role === 'tool') {
+            const results = Array.isArray(msg.content) ? msg.content : [msg.content]
+            for (const result of results) {
+                if (!result) continue
+                const toolCallId = result.toolCallId
+                if (!toolCallId) continue
+
+                toolExecutionsByAssistant.forEach((execs) => {
+                    const match = execs.find(e => e.call.toolCallId === toolCallId)
+                    if (match && !match.result) {
+                        const output = result.output || result.result
+                        if (output && typeof output === 'object') {
+                            match.result = {
+                                stdout: output.stdout || '',
+                                stderr: output.stderr || '',
+                                error: output.error || null,
+                                executionTimeMs: output.executionTimeMs || 0,
+                            }
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    return messages
+}
+
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [messages, setMessages] = useState<Message[]>([])
     const [isLoading, setIsLoading] = useState(false)
+    const [sandboxFiles, setSandboxFiles] = useState<string[]>([])
+    const [sandboxStage, setSandboxStage] = useState<string | null>(null)
+    const [sandboxDetail, setSandboxDetail] = useState<string | undefined>(undefined)
 
-    // Load initial messages from main process
     useEffect(() => {
         const loadMessages = async () => {
             try {
                 const storedMessages = await window.sidebarAPI.getMessages()
                 if (storedMessages && storedMessages.length > 0) {
-                    // Convert CoreMessage format to our frontend Message format
-                    const convertedMessages = storedMessages.map((msg: any, index: number) => ({
-                        id: `msg-${index}`,
-                        role: msg.role,
-                        content: typeof msg.content === 'string' 
-                            ? msg.content 
-                            : msg.content.find((p: any) => p.type === 'text')?.text || '',
-                        timestamp: Date.now(),
-                        isStreaming: false
-                    }))
-                    setMessages(convertedMessages)
+                    setMessages(convertCoreMessages(storedMessages))
                 }
             } catch (error) {
                 console.error('Failed to load messages:', error)
@@ -61,19 +163,33 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loadMessages()
     }, [])
 
+    const refreshSandboxFiles = useCallback(async () => {
+        try {
+            const files = await window.sidebarAPI.listSandboxFiles()
+            setSandboxFiles(files || [])
+        } catch {
+            // sandbox might not be available
+        }
+    }, [])
+
+    const uploadFiles = useCallback(async (files: File[]) => {
+        for (const file of files) {
+            const buffer = await file.arrayBuffer()
+            const data = Array.from(new Uint8Array(buffer))
+            await window.sidebarAPI.uploadFile(file.name, data)
+        }
+        await refreshSandboxFiles()
+    }, [refreshSandboxFiles])
+
     const sendMessage = useCallback(async (content: string) => {
         setIsLoading(true)
 
         try {
             const messageId = Date.now().toString()
-
-            // Send message to main process (which will handle context)
             await window.sidebarAPI.sendChatMessage({
                 message: content,
                 messageId: messageId
             })
-
-            // Messages will be updated via the chat-messages-updated event
         } catch (error) {
             console.error('Failed to send message:', error)
         } finally {
@@ -84,7 +200,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const clearChat = useCallback(async () => {
         try {
             await window.sidebarAPI.clearChat()
+            await window.sidebarAPI.clearSandbox()
             setMessages([])
+            setSandboxFiles([])
         } catch (error) {
             console.error('Failed to clear chat:', error)
         }
@@ -117,44 +235,43 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
     }, [])
 
-    // Set up message listeners
     useEffect(() => {
-        // Listen for streaming response updates
         const handleChatResponse = (data: { messageId: string; content: string; isComplete: boolean }) => {
             if (data.isComplete) {
                 setIsLoading(false)
+                refreshSandboxFiles()
             }
         }
 
-        // Listen for message updates from main process
         const handleMessagesUpdated = (updatedMessages: any[]) => {
-            // Convert CoreMessage format to our frontend Message format
-            const convertedMessages = updatedMessages.map((msg: any, index: number) => ({
-                id: `msg-${index}`,
-                role: msg.role,
-                content: typeof msg.content === 'string' 
-                    ? msg.content 
-                    : msg.content.find((p: any) => p.type === 'text')?.text || '',
-                timestamp: Date.now(),
-                isStreaming: false
-            }))
-            setMessages(convertedMessages)
+            setMessages(convertCoreMessages(updatedMessages))
+        }
+
+        const handleSandboxProgress = (stage: string, detail?: string) => {
+            setSandboxStage(stage)
+            setSandboxDetail(detail)
         }
 
         window.sidebarAPI.onChatResponse(handleChatResponse)
         window.sidebarAPI.onMessagesUpdated(handleMessagesUpdated)
+        window.sidebarAPI.onSandboxProgress(handleSandboxProgress)
 
         return () => {
             window.sidebarAPI.removeChatResponseListener()
             window.sidebarAPI.removeMessagesUpdatedListener()
+            window.sidebarAPI.removeSandboxProgressListener()
         }
-    }, [])
+    }, [refreshSandboxFiles])
 
     const value: ChatContextType = {
         messages,
         isLoading,
+        sandboxFiles,
+        sandboxStage,
+        sandboxDetail,
         sendMessage,
         clearChat,
+        uploadFiles,
         getPageContent,
         getPageText,
         getCurrentUrl
@@ -166,4 +283,3 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         </ChatContext.Provider>
     )
 }
-
