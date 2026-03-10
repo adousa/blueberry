@@ -2,6 +2,7 @@ import { BaseWindow, shell } from "electron";
 import { Tab } from "./Tab";
 import { TopBar } from "./TopBar";
 import { SideBar } from "./SideBar";
+import type { PythonSandbox } from "./sandbox/PythonSandbox";
 
 export class Window {
   private _baseWindow: BaseWindow;
@@ -11,8 +12,7 @@ export class Window {
   private _topBar: TopBar;
   private _sideBar: SideBar;
 
-  constructor() {
-    // Create the browser window.
+  constructor(sandbox?: PythonSandbox) {
     this._baseWindow = new BaseWindow({
       width: 1000,
       height: 800,
@@ -26,7 +26,7 @@ export class Window {
     this._baseWindow.setMinimumSize(1000, 800);
 
     this._topBar = new TopBar(this._baseWindow);
-    this._sideBar = new SideBar(this._baseWindow);
+    this._sideBar = new SideBar(this._baseWindow, sandbox);
 
     // Set the window reference on the LLM client to avoid circular dependency
     this._sideBar.client.setWindow(this);

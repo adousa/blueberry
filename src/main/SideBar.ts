@@ -2,6 +2,7 @@ import { is } from "@electron-toolkit/utils";
 import { BaseWindow, WebContentsView } from "electron";
 import { join } from "path";
 import { LLMClient } from "./LLMClient";
+import type { PythonSandbox } from "./sandbox/PythonSandbox";
 
 export class SideBar {
   private webContentsView: WebContentsView;
@@ -9,14 +10,16 @@ export class SideBar {
   private llmClient: LLMClient;
   private isVisible: boolean = true;
 
-  constructor(baseWindow: BaseWindow) {
+  constructor(baseWindow: BaseWindow, sandbox?: PythonSandbox) {
     this.baseWindow = baseWindow;
     this.webContentsView = this.createWebContentsView();
     baseWindow.contentView.addChildView(this.webContentsView);
     this.setupBounds();
 
-    // Initialize LLM client
     this.llmClient = new LLMClient(this.webContentsView.webContents);
+    if (sandbox) {
+      this.llmClient.setSandbox(sandbox);
+    }
   }
 
   private createWebContentsView(): WebContentsView {

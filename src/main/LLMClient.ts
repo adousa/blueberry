@@ -1,10 +1,20 @@
 import { WebContents } from "electron";
-import { streamText, type LanguageModel, type CoreMessage } from "ai";
+import {
+  streamText,
+  tool,
+  jsonSchema,
+  stepCountIs,
+  type LanguageModel,
+  type CoreMessage,
+  type StreamTextResult,
+  type ToolSet,
+} from "ai";
 import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
+import type { PythonSandbox, ExecutionResult } from "./sandbox/PythonSandbox";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
@@ -32,6 +42,7 @@ const DEFAULT_TEMPERATURE = 0.7;
 export class LLMClient {
   private readonly webContents: WebContents;
   private window: Window | null = null;
+  private sandbox: PythonSandbox | null = null;
   private readonly provider: LLMProvider;
   private readonly modelName: string;
   private readonly model: LanguageModel | null;
@@ -49,6 +60,10 @@ export class LLMClient {
   // Set the window reference after construction to avoid circular dependencies
   setWindow(window: Window): void {
     this.window = window;
+  }
+
+  setSandbox(sandbox: PythonSandbox): void {
+    this.sandbox = sandbox;
   }
 
   private getProvider(): LLMProvider {
@@ -96,9 +111,43 @@ export class LLMClient {
         this.provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
       console.error(
         `❌ LLM Client initialization failed: ${keyName} not found in environment variables.\n` +
-          `Please add your API key to the .env file in the project root.`
+        `Please add your API key to the .env file in the project root.`
       );
     }
+  }
+
+  private getTools() {
+    if (!this.sandbox || !this.sandbox.pythonAvailable) return undefined;
+
+    const sandbox = this.sandbox;
+
+    return {
+      execute_python: tool({
+        description:
+          "Execute Python code in a sandboxed environment. " +
+          "Variables persist between calls. " +
+          "Use for data analysis, calculations, and file processing.",
+        inputSchema: jsonSchema<{ code: string }>({
+          type: "object" as const,
+          properties: {
+            code: {
+              type: "string" as const,
+              description: "Python code to execute",
+            },
+          },
+          required: ["code"],
+        }),
+        execute: async ({ code }): Promise<ExecutionResult> => {
+          console.log("[llm-tool] execute_python:", code.slice(0, 120));
+          const result = await sandbox.execute(code);
+          console.log(
+            `[llm-tool] result: stdout=${result.stdout.length}c, stderr=${result.stderr.length}c, ` +
+            `error=${result.error ? "yes" : "no"}, ${result.executionTimeMs}ms`
+          );
+          return result;
+        },
+      }),
+    };
   }
 
   async sendChatMessage(request: ChatRequest): Promise<void> {
@@ -119,27 +168,19 @@ export class LLMClient {
 
       // Build user message content with screenshot first, then text
       const userContent: any[] = [];
-      
+
       // Add screenshot as the first part if available
       if (screenshot) {
-        userContent.push({
-          type: "image",
-          image: screenshot,
-        });
+        userContent.push({ type: "image", image: screenshot });
       }
-      
-      // Add text content
-      userContent.push({
-        type: "text",
-        text: request.message,
-      });
 
-      // Create user message in CoreMessage format
+      userContent.push({ type: "text", text: request.message });
+
       const userMessage: CoreMessage = {
         role: "user",
         content: userContent.length === 1 ? request.message : userContent,
       };
-      
+
       this.messages.push(userMessage);
 
       // Send updated messages to renderer
@@ -171,14 +212,20 @@ export class LLMClient {
   }
 
   private sendMessagesToRenderer(): void {
-    this.webContents.send("chat-messages-updated", this.messages);
+    try {
+      const serializable = JSON.parse(JSON.stringify(this.messages));
+      this.webContents.send("chat-messages-updated", serializable);
+    } catch {
+      this.webContents.send("chat-messages-updated", this.messages);
+    }
   }
 
-  private async prepareMessagesWithContext(_request: ChatRequest): Promise<CoreMessage[]> {
-    // Get page context from active tab
+  private async prepareMessagesWithContext(
+    _request: ChatRequest
+  ): Promise<CoreMessage[]> {
     let pageUrl: string | null = null;
     let pageText: string | null = null;
-    
+
     if (this.window) {
       const activeTab = this.window.activeTab;
       if (activeTab) {
@@ -191,22 +238,51 @@ export class LLMClient {
       }
     }
 
-    // Build system message
+    const systemPrompt = this.buildSystemPrompt(pageUrl, pageText);
+    const sandboxFiles = this.sandbox?.listFiles() ?? [];
+    console.log(
+      `[llm] System prompt built. Sandbox files: [${sandboxFiles.join(", ")}], pythonAvailable: ${this.sandbox?.pythonAvailable}`
+    );
+
     const systemMessage: CoreMessage = {
       role: "system",
-      content: this.buildSystemPrompt(pageUrl, pageText),
+      content: systemPrompt,
     };
 
-    // Include all messages in history (system + conversation)
     return [systemMessage, ...this.messages];
   }
 
-  private buildSystemPrompt(url: string | null, pageText: string | null): string {
+  private buildSystemPrompt(
+    url: string | null,
+    pageText: string | null
+  ): string {
     const parts: string[] = [
       "You are a helpful AI assistant integrated into a web browser.",
       "You can analyze and discuss web pages with the user.",
       "The user's messages may include screenshots of the current page as the first image.",
     ];
+
+    if (this.sandbox?.pythonAvailable) {
+      const files = this.sandbox.listFiles();
+
+      parts.push(
+        "\n## Python Code Execution",
+        "You have a sandboxed Python environment with these packages: pandas, numpy, scipy, openpyxl, xlrd, requests.",
+        "Use the execute_python tool for data analysis, calculations, and file processing.",
+        "Variables persist between calls within the same session.",
+        "Always use print() to output results -- there is no auto-display."
+      );
+
+      if (files.length > 0) {
+        parts.push(
+          `\n## User's Uploaded Files`,
+          `The user has uploaded these files: ${files.join(", ")}`,
+          "IMPORTANT: When the user refers to 'the file', 'the attachment', 'uploaded file', or 'the data', they mean these files.",
+          "These files are in the current working directory. Access them by filename (e.g., pd.read_excel('sample_excel_file.xlsx')).",
+          "Always use execute_python to read and process these files. Do NOT ask the user to re-upload or provide data manually."
+        );
+      }
+    }
 
     if (url) {
       parts.push(`\nCurrent page URL: ${url}`);
@@ -238,61 +314,81 @@ export class LLMClient {
       throw new Error("Model not initialized");
     }
 
-    try {
-      const result = await streamText({
-        model: this.model,
-        messages,
-        temperature: DEFAULT_TEMPERATURE,
-        maxRetries: 3,
-        abortSignal: undefined, // Could add abort controller for cancellation
-      });
+    const tools = this.getTools();
 
-      await this.processStream(result.textStream, messageId);
-    } catch (error) {
-      throw error; // Re-throw to be handled by the caller
-    }
+    const result = streamText({
+      model: this.model,
+      messages,
+      temperature: DEFAULT_TEMPERATURE,
+      maxRetries: 3,
+      ...(tools
+        ? {
+          tools,
+          stopWhen: stepCountIs(5),
+        }
+        : {}),
+    });
+
+    await this.processFullStream(result, messageId);
   }
 
-  private async processStream(
-    textStream: AsyncIterable<string>,
+  private async processFullStream<TOOLS extends ToolSet>(
+    result: StreamTextResult<TOOLS, never>,
     messageId: string
   ): Promise<void> {
     let accumulatedText = "";
-
-    // Create a placeholder assistant message
-    const assistantMessage: CoreMessage = {
-      role: "assistant",
-      content: "",
-    };
-    
-    // Keep track of the index for updates
     const messageIndex = this.messages.length;
-    this.messages.push(assistantMessage);
 
-    for await (const chunk of textStream) {
-      accumulatedText += chunk;
+    this.messages.push({ role: "assistant", content: "" });
 
-      // Update assistant message content
-      this.messages[messageIndex] = {
-        role: "assistant",
-        content: accumulatedText,
-      };
-      this.sendMessagesToRenderer();
+    for await (const part of result.fullStream) {
+      switch (part.type) {
+        case "text-delta": {
+          accumulatedText += part.text;
+          this.messages[messageIndex] = {
+            role: "assistant",
+            content: accumulatedText,
+          };
+          this.sendMessagesToRenderer();
+          this.sendStreamChunk(messageId, {
+            content: part.text,
+            isComplete: false,
+          });
+          break;
+        }
 
-      this.sendStreamChunk(messageId, {
-        content: chunk,
-        isComplete: false,
-      });
+        case "tool-call": {
+          console.log(
+            `[llm] tool-call: ${part.toolName}`,
+            JSON.stringify(part.input).slice(0, 100)
+          );
+          this.webContents.send("sandbox-tool-call", {
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            input: part.input,
+          });
+          break;
+        }
+
+        case "tool-result": {
+          console.log(`[llm] tool-result for: ${part.toolName}`);
+          this.webContents.send("sandbox-tool-result", {
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            output: part.output,
+          });
+          break;
+        }
+      }
     }
 
-    // Final update with complete content
-    this.messages[messageIndex] = {
-      role: "assistant",
-      content: accumulatedText,
-    };
+    const finalMessages = await result.response;
+    this.messages.splice(messageIndex, 1);
+    for (const msg of finalMessages.messages) {
+      this.messages.push(msg as CoreMessage);
+    }
     this.sendMessagesToRenderer();
 
-    // Send the final complete signal
     this.sendStreamChunk(messageId, {
       content: accumulatedText,
       isComplete: true,
@@ -301,7 +397,6 @@ export class LLMClient {
 
   private handleStreamError(error: unknown, messageId: string): void {
     console.error("Error streaming from LLM:", error);
-
     const errorMessage = this.getErrorMessage(error);
     this.sendErrorMessage(messageId, errorMessage);
   }

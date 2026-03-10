@@ -3,15 +3,20 @@ import { electronApp } from "@electron-toolkit/utils";
 import { Window } from "./Window";
 import { AppMenu } from "./Menu";
 import { EventManager } from "./EventManager";
+import { PythonSandbox } from "./sandbox/PythonSandbox";
 
 let mainWindow: Window | null = null;
 let eventManager: EventManager | null = null;
 let menu: AppMenu | null = null;
+let sandbox: PythonSandbox | null = null;
 
 const createWindow = (): Window => {
-  const window = new Window();
+  if (!sandbox) {
+    sandbox = new PythonSandbox();
+  }
+  const window = new Window(sandbox);
   menu = new AppMenu(window);
-  eventManager = new EventManager(window);
+  eventManager = new EventManager(window, sandbox);
   return window;
 };
 
@@ -35,7 +40,11 @@ app.on("window-all-closed", () => {
     eventManager = null;
   }
 
-  // Clean up references
+  if (sandbox) {
+    sandbox.destroy();
+    sandbox = null;
+  }
+
   if (mainWindow) {
     mainWindow = null;
   }
