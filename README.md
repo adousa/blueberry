@@ -12,6 +12,10 @@ Blueberry Browser is built with Electron + React and features an integrated AI c
 
 ### Python Sandbox (New)
 
+
+https://github.com/user-attachments/assets/100c4b7c-5ba5-45d1-a017-6a0d6312df56
+
+
 The headline feature: a **sandboxed Python execution environment** that gives the LLM the ability to write and run real Python code. This transforms the browser from a "chat about pages" tool into a "compute and analyze" tool.
 
 **What it does:**
