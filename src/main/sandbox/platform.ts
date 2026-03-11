@@ -141,10 +141,13 @@ function resolvePythonHome(pythonCmd: string): string | null {
 
 function getStrippedEnv(sandboxDir: string): Record<string, string> {
   const env: Record<string, string> = {
+    // TODO: try to restrict and not pass all paths to the sandboxed process
     PATH: process.env.PATH || "/usr/bin:/usr/local/bin",
     HOME: sandboxDir,
     TMPDIR: sandboxDir,
+    // Prevent Python from writing .pyc bytecode cache files to disk
     PYTHONDONTWRITEBYTECODE: "1",
+    // Disable output buffering so print() results stream to the app in real-time
     PYTHONUNBUFFERED: "1",
   };
   if (platform() === "win32") {
