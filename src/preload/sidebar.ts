@@ -1,21 +1,11 @@
 import { contextBridge } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
-
-interface ChatRequest {
-  message: string;
-  context?: {
-    url: string | null;
-    content: string | null;
-    text: string | null;
-  };
-  messageId: string;
-}
-
-interface ChatResponse {
-  messageId: string;
-  content: string;
-  isComplete: boolean;
-}
+import type {
+  ChatRequest,
+  ChatResponse,
+  ToolCall,
+  ToolResult,
+} from "../common/types";
 
 const sidebarAPI = {
   // Chat functionality
@@ -77,25 +67,13 @@ const sidebarAPI = {
   },
 
   // Sandbox tool events
-  onToolCall: (
-    callback: (data: {
-      toolCallId: string;
-      toolName: string;
-      input: any;
-    }) => void
-  ) => {
+  onToolCall: (callback: (data: ToolCall) => void) => {
     electronAPI.ipcRenderer.on("sandbox-tool-call", (_, data) =>
       callback(data)
     );
   },
 
-  onToolResult: (
-    callback: (data: {
-      toolCallId: string;
-      toolName: string;
-      output: any;
-    }) => void
-  ) => {
+  onToolResult: (callback: (data: ToolResult) => void) => {
     electronAPI.ipcRenderer.on("sandbox-tool-result", (_, data) =>
       callback(data)
     );

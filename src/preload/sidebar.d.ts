@@ -1,39 +1,11 @@
 import { ElectronAPI } from "@electron-toolkit/preload";
-
-interface ChatRequest {
-  message: string;
-  context?: {
-    url: string | null;
-    content: string | null;
-    text: string | null;
-  };
-  messageId: string;
-}
-
-interface ChatResponse {
-  messageId: string;
-  content: string;
-  isComplete: boolean;
-}
-
-interface TabInfo {
-  id: string;
-  title: string;
-  url: string;
-  isActive: boolean;
-}
-
-interface ToolCallEvent {
-  toolCallId: string;
-  toolName: string;
-  input: any;
-}
-
-interface ToolResultEvent {
-  toolCallId: string;
-  toolName: string;
-  output: any;
-}
+import type {
+  ChatRequest,
+  ChatResponse,
+  TabInfo,
+  ToolCall,
+  ToolResult,
+} from "../common/types";
 
 interface SidebarAPI {
   // Chat functionality
@@ -65,8 +37,8 @@ interface SidebarAPI {
   removeSandboxProgressListener: () => void;
 
   // Sandbox tool events
-  onToolCall: (callback: (data: ToolCallEvent) => void) => void;
-  onToolResult: (callback: (data: ToolResultEvent) => void) => void;
+  onToolCall: (callback: (data: ToolCall) => void) => void;
+  onToolResult: (callback: (data: ToolResult) => void) => void;
   removeToolCallListener: () => void;
   removeToolResultListener: () => void;
 }

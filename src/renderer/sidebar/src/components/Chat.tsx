@@ -19,11 +19,9 @@ import {
   AlertTriangle,
   Terminal,
 } from "lucide-react";
-import {
-  useChat,
-  type ToolExecution,
-  type Message,
-} from "../contexts/ChatContext";
+import { useChat } from "../hooks/useChat";
+import type { ToolExecution, Message } from "../types/chat";
+import type { ExecutionResult } from "../../../../common/types";
 import { cn } from "@common/lib/utils";
 import { Button } from "@common/components/Button";
 
@@ -99,11 +97,24 @@ const useAutoScroll = (messages: Message[]) => {
 
 // ─── Code Execution Block ───
 
+function asExecutionResult(
+  raw: Record<string, unknown> | undefined,
+): ExecutionResult | undefined {
+  if (!raw) return undefined;
+  return {
+    stdout: (raw.stdout as string) || "",
+    stderr: (raw.stderr as string) || "",
+    error: (raw.error as string) || null,
+    executionTimeMs: (raw.executionTimeMs as number) || 0,
+  };
+}
+
 const CodeExecutionBlock: React.FC<{ execution: ToolExecution }> = ({
   execution,
 }) => {
   const [expanded, setExpanded] = useState(false);
-  const { call, result } = execution;
+  const { call } = execution;
+  const result = asExecutionResult(execution.result);
   const code = call.input?.code || "";
   const isRunning = !result;
 

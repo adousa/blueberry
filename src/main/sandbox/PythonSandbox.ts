@@ -11,13 +11,9 @@ import { join, basename } from "path";
 import { tmpdir } from "os";
 import { randomUUID } from "crypto";
 import { findPython, ensureVenv, getSpawnConfig } from "./platform";
+import type { ExecutionResult } from "../../common/types";
 
-export interface ExecutionResult {
-  stdout: string;
-  stderr: string;
-  error: string | null;
-  executionTimeMs: number;
-}
+export type { ExecutionResult };
 
 type ProgressStage =
   | "finding-python"

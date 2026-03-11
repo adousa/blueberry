@@ -14,15 +14,11 @@ import { anthropic } from "@ai-sdk/anthropic";
 import * as dotenv from "dotenv";
 import { join } from "path";
 import type { Window } from "./Window";
-import type { PythonSandbox, ExecutionResult } from "./sandbox/PythonSandbox";
+import type { PythonSandbox } from "./sandbox/PythonSandbox";
+import type { ChatRequest, ExecutionResult } from "../common/types";
 
 // Load environment variables from .env file
 dotenv.config({ path: join(__dirname, "../../.env") });
-
-interface ChatRequest {
-  message: string;
-  messageId: string;
-}
 
 interface StreamChunk {
   content: string;
