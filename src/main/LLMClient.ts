@@ -223,12 +223,7 @@ Do not spawn subprocesses or use os.system/subprocess.`;
   }
 
   private sendMessagesToRenderer(): void {
-    try {
-      const serializable = JSON.parse(JSON.stringify(this.messages));
-      this.webContents.send("chat-messages-updated", serializable);
-    } catch {
-      this.webContents.send("chat-messages-updated", this.messages);
-    }
+    this.webContents.send("chat-messages-updated", this.messages);
   }
 
   private async prepareMessagesWithContext(
