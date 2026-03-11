@@ -1,23 +1,12 @@
 import { contextBridge } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
+import type {
+  ChatRequest,
+  ChatResponse,
+  ToolCall,
+  ToolResult,
+} from "../common/types";
 
-interface ChatRequest {
-  message: string;
-  context: {
-    url: string | null;
-    content: string | null;
-    text: string | null;
-  };
-  messageId: string;
-}
-
-interface ChatResponse {
-  messageId: string;
-  content: string;
-  isComplete: boolean;
-}
-
-// Sidebar specific APIs
 const sidebarAPI = {
   // Chat functionality
   sendChatMessage: (request: Partial<ChatRequest>) =>
@@ -51,12 +40,54 @@ const sidebarAPI = {
   getCurrentUrl: () => electronAPI.ipcRenderer.invoke("get-current-url"),
 
   // Tab information
-  getActiveTabInfo: () => electronAPI.ipcRenderer.invoke("get-active-tab-info"),
+  getActiveTabInfo: () =>
+    electronAPI.ipcRenderer.invoke("get-active-tab-info"),
+
+  // Sandbox file management
+  uploadFile: (name: string, data: Uint8Array) =>
+    electronAPI.ipcRenderer.invoke("sandbox-upload-file", name, data),
+
+  listSandboxFiles: () =>
+    electronAPI.ipcRenderer.invoke("sandbox-list-files"),
+
+  clearSandbox: () => electronAPI.ipcRenderer.invoke("sandbox-clear"),
+
+  // Sandbox progress
+  onSandboxProgress: (
+    callback: (stage: string, detail?: string) => void
+  ) => {
+    electronAPI.ipcRenderer.on(
+      "sandbox-progress",
+      (_, stage, detail) => callback(stage, detail)
+    );
+  },
+
+  removeSandboxProgressListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("sandbox-progress");
+  },
+
+  // Sandbox tool events
+  onToolCall: (callback: (data: ToolCall) => void) => {
+    electronAPI.ipcRenderer.on("sandbox-tool-call", (_, data) =>
+      callback(data)
+    );
+  },
+
+  onToolResult: (callback: (data: ToolResult) => void) => {
+    electronAPI.ipcRenderer.on("sandbox-tool-result", (_, data) =>
+      callback(data)
+    );
+  },
+
+  removeToolCallListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("sandbox-tool-call");
+  },
+
+  removeToolResultListener: () => {
+    electronAPI.ipcRenderer.removeAllListeners("sandbox-tool-result");
+  },
 };
 
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
 if (process.contextIsolated) {
   try {
     contextBridge.exposeInMainWorld("electron", electronAPI);

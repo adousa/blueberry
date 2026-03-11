@@ -1,11 +1,19 @@
 import { ipcMain, WebContents } from "electron";
+import { basename } from "path";
 import type { Window } from "./Window";
+import type { PythonSandbox } from "./sandbox/PythonSandbox";
+
+function safeName(name: string): string {
+  return basename(name).replace(/[^a-zA-Z0-9._-]/g, "_");
+}
 
 export class EventManager {
   private mainWindow: Window;
+  private sandbox: PythonSandbox | null;
 
-  constructor(mainWindow: Window) {
+  constructor(mainWindow: Window, sandbox?: PythonSandbox) {
     this.mainWindow = mainWindow;
+    this.sandbox = sandbox || null;
     this.setupEventHandlers();
   }
 
@@ -24,6 +32,7 @@ export class EventManager {
 
     // Debug events
     this.handleDebugEvents();
+    this.handleSandboxEvents();
   }
 
   private handleTabEvents(): void {
@@ -248,7 +257,46 @@ export class EventManager {
     });
   }
 
-  // Clean up event listeners
+  private handleSandboxEvents(): void {
+    if (!this.sandbox) return;
+
+    const sandbox = this.sandbox;
+
+    sandbox.onProgress((stage, detail) => {
+      try {
+        this.mainWindow.sidebar.view.webContents.send(
+          "sandbox-progress",
+          stage,
+          detail
+        );
+      } catch {
+        // sidebar may not be ready yet
+      }
+    });
+
+    ipcMain.handle(
+      "sandbox-upload-file",
+      async (_, name: string, data: Uint8Array) => {
+        const safe = safeName(name);
+        if (!safe || safe.startsWith(".")) {
+          throw new Error("Invalid filename");
+        }
+        const buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+        sandbox.addFile(safe, buffer);
+        return safe;
+      }
+    );
+
+    ipcMain.handle("sandbox-list-files", () => {
+      return sandbox.listFiles();
+    });
+
+    ipcMain.handle("sandbox-clear", async () => {
+      await sandbox.reset();
+      return true;
+    });
+  }
+
   public cleanup(): void {
     ipcMain.removeAllListeners();
   }
