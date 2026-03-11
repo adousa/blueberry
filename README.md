@@ -92,7 +92,7 @@ The sandbox is designed with defense-in-depth:
 
 - **Node.js** 18+
 - **pnpm** (package manager)
-- **Python 3.8+** (for the sandbox feature — detected automatically on PATH)
+- **Python 3.8+** (for the sandbox feature — detected automatically on PATH). In a future release, the app will bundle [python-build-standalone](https://github.com/indygreg/python-build-standalone) so users won't need Python installed on their system.
 - An **OpenAI** or **Anthropic** API key
 
 On first launch, the sandbox automatically creates a virtual environment and installs data analysis packages. This takes ~30 seconds and is cached for subsequent launches.
