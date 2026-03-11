@@ -273,14 +273,81 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       setSandboxDetail(detail);
     };
 
+    const handleToolCall = (data: {
+      toolCallId: string;
+      toolName: string;
+      input: any;
+    }) => {
+      setMessages((prev) => {
+        const updated = [...prev];
+        const lastMsg = updated[updated.length - 1];
+
+        const execution: ToolExecution = {
+          call: {
+            toolCallId: data.toolCallId,
+            toolName: data.toolName,
+            input: data.input,
+          },
+        };
+
+        if (lastMsg && lastMsg.role === "assistant") {
+          lastMsg.toolExecutions = [
+            ...(lastMsg.toolExecutions || []),
+            execution,
+          ];
+        } else {
+          updated.push({
+            id: `msg-tool-${Date.now()}`,
+            role: "assistant",
+            content: "",
+            timestamp: Date.now(),
+            toolExecutions: [execution],
+          });
+        }
+
+        return updated;
+      });
+    };
+
+    const handleToolResult = (data: {
+      toolCallId: string;
+      toolName: string;
+      output: any;
+    }) => {
+      setMessages((prev) =>
+        prev.map((msg) => {
+          if (!msg.toolExecutions) return msg;
+
+          const match = msg.toolExecutions.find(
+            (e) => e.call.toolCallId === data.toolCallId,
+          );
+          if (!match) return msg;
+
+          match.result = {
+            stdout: data.output?.stdout || "",
+            stderr: data.output?.stderr || "",
+            error: data.output?.error || null,
+            executionTimeMs: data.output?.executionTimeMs || 0,
+          };
+
+          return { ...msg, toolExecutions: [...msg.toolExecutions] };
+        }),
+      );
+    };
+
     window.sidebarAPI.onChatResponse(handleChatResponse);
     window.sidebarAPI.onMessagesUpdated(handleMessagesUpdated);
     window.sidebarAPI.onSandboxProgress(handleSandboxProgress);
+
+    window.sidebarAPI.onToolCall(handleToolCall);
+    window.sidebarAPI.onToolResult(handleToolResult);
 
     return () => {
       window.sidebarAPI.removeChatResponseListener();
       window.sidebarAPI.removeMessagesUpdatedListener();
       window.sidebarAPI.removeSandboxProgressListener();
+      window.sidebarAPI.removeToolCallListener();
+      window.sidebarAPI.removeToolResultListener();
     };
   }, [refreshSandboxFiles]);
 

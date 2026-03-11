@@ -591,18 +591,30 @@ const ChatInner: React.FC = () => {
 
   const conversationTurns: ConversationTurn[] = [];
   for (let i = 0; i < messages.length; i++) {
-    if (messages[i].role === "user") {
-      const turn: ConversationTurn = { user: messages[i] };
+    const msg = messages[i];
+    if (msg.role === "user") {
+      const turn: ConversationTurn = { user: msg };
       if (messages[i + 1]?.role === "assistant") {
-        turn.assistant = messages[i + 1];
-        i++;
+        turn.assistant = messages[++i];
       }
       conversationTurns.push(turn);
-    } else if (
-      messages[i].role === "assistant" &&
-      (i === 0 || messages[i - 1]?.role !== "user")
-    ) {
-      conversationTurns.push({ assistant: messages[i] });
+    } else if (msg.role === "assistant") {
+      const lastTurn = conversationTurns[conversationTurns.length - 1];
+      if (lastTurn?.assistant) {
+        const prev = lastTurn.assistant;
+        const mergedExecs = [
+          ...(prev.toolExecutions || []),
+          ...(msg.toolExecutions || []),
+        ];
+        lastTurn.assistant = {
+          ...prev,
+          content: [prev.content, msg.content].filter(Boolean).join("\n\n"),
+          isStreaming: msg.isStreaming || prev.isStreaming,
+          toolExecutions: mergedExecs.length > 0 ? mergedExecs : undefined,
+        };
+      } else {
+        conversationTurns.push({ assistant: msg });
+      }
     }
   }
 
