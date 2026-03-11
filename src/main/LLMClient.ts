@@ -33,7 +33,6 @@ const DEFAULT_MODELS: Record<LLMProvider, string> = {
 };
 
 const MAX_CONTEXT_LENGTH = 4000;
-const DEFAULT_TEMPERATURE = 0.7;
 
 export class LLMClient {
   private readonly webContents: WebContents;
@@ -299,7 +298,6 @@ Do not spawn subprocesses or use os.system/subprocess.`;
     const result = streamText({
       model: this.model,
       messages,
-      temperature: DEFAULT_TEMPERATURE,
       maxRetries: 3,
       ...(tools
         ? {
