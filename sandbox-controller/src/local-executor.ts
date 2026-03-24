@@ -1,31 +1,33 @@
 import { spawn } from "node:child_process";
 import {
   mkdirSync,
-  rmSync,
   writeFileSync,
-  readdirSync,
   unlinkSync,
+  readdirSync,
+  rmSync,
 } from "node:fs";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
-import { getSpawnConfig } from "./sandbox.js";
+import { config } from "./config.js";
 import type { ExecutionResult } from "./types.js";
 
-const EXECUTION_TIMEOUT_MS = 30_000;
-const MAX_OUTPUT = 50_000;
-const SESSIONS_ROOT = process.env.SESSIONS_ROOT || "/tmp/sandbox-sessions";
+const TIMEOUT_MS = config.execution.timeoutMs;
+const MAX_OUTPUT = config.execution.maxOutputBytes;
 
-export class Session {
+/**
+ * Local session that spawns Python directly in the controller process.
+ * Used for Docker Compose / local development (EXECUTION_MODE=local).
+ */
+export class LocalSession {
   readonly id: string;
   readonly workspaceDir: string;
   lastAccessedAt: number;
 
   constructor(id?: string) {
     this.id = id || randomUUID();
-    this.workspaceDir = join(SESSIONS_ROOT, this.id, "workspace");
+    this.workspaceDir = join(config.local.sessionsRoot, this.id, "workspace");
     mkdirSync(this.workspaceDir, { recursive: true });
     this.lastAccessedAt = Date.now();
-    console.log(`[session] created session=${this.id} workspace=${this.workspaceDir}`);
   }
 
   async execute(code: string): Promise<ExecutionResult> {
@@ -33,28 +35,23 @@ export class Session {
 
     const scriptId = randomUUID();
     const scriptName = `__exec_${scriptId}.py`;
-    const scriptHostPath = join(this.workspaceDir, scriptName);
-    writeFileSync(scriptHostPath, code);
+    const scriptPath = join(this.workspaceDir, scriptName);
+    const pythonBin = `${config.local.venvPath}/bin/python3`;
 
-    const codePreview = code.length > 120 ? code.slice(0, 120) + "..." : code;
-    console.log(
-      `[exec] session=${this.id} exec=${scriptId} code=${JSON.stringify(codePreview)}`,
-    );
-
-    const config = getSpawnConfig(scriptName, this.workspaceDir);
-
+    writeFileSync(scriptPath, code);
     const startTime = Date.now();
 
     return new Promise<ExecutionResult>((resolve) => {
-      const child = spawn(config.command, config.args, {
+      const child = spawn(pythonBin, ["-I", "-u", scriptPath], {
         cwd: this.workspaceDir,
-        env: config.env,
+        env: {
+          HOME: this.workspaceDir,
+          PYTHONDONTWRITEBYTECODE: "1",
+          PYTHONUNBUFFERED: "1",
+          PATH: `${config.local.venvPath}/bin:/usr/bin:/bin`,
+        },
         stdio: ["pipe", "pipe", "pipe"],
       });
-
-      console.log(
-        `[exec] session=${this.id} exec=${scriptId} pid=${child.pid ?? "unknown"} cmd=${config.command}`,
-      );
 
       let stdout = "";
       let stderr = "";
@@ -65,10 +62,7 @@ export class Session {
         killed = true;
         killReason = "timeout";
         child.kill("SIGKILL");
-        console.warn(
-          `[exec] session=${this.id} exec=${scriptId} KILLED reason=timeout after=${EXECUTION_TIMEOUT_MS}ms`,
-        );
-      }, EXECUTION_TIMEOUT_MS);
+      }, TIMEOUT_MS);
 
       child.stdout!.on("data", (chunk: Buffer) => {
         stdout += chunk.toString();
@@ -77,9 +71,6 @@ export class Session {
           killed = true;
           killReason = "output_cap";
           child.kill("SIGKILL");
-          console.warn(
-            `[exec] session=${this.id} exec=${scriptId} KILLED reason=output_cap limit=${MAX_OUTPUT}`,
-          );
         }
       });
 
@@ -90,28 +81,24 @@ export class Session {
         }
       });
 
-      child.on("close", (exitCode, signal) => {
+      child.on("close", (exitCode) => {
         clearTimeout(timer);
         try {
-          unlinkSync(scriptHostPath);
+          unlinkSync(scriptPath);
         } catch {
-          /* best-effort cleanup */
+          /* best-effort */
         }
 
         const executionTimeMs = Date.now() - startTime;
-
-        console.log(
-          `[exec] session=${this.id} exec=${scriptId} ` +
-          `exitCode=${exitCode} signal=${signal ?? "none"} time=${executionTimeMs}ms ` +
-          `stdout=${stdout.length}b stderr=${stderr.length}b ` +
-          `killed=${killed ? killReason : "no"}`,
-        );
 
         if (killed) {
           resolve({
             stdout: stdout.slice(0, MAX_OUTPUT),
             stderr: stderr.slice(0, MAX_OUTPUT),
-            error: `Execution timed out after ${EXECUTION_TIMEOUT_MS / 1000}s`,
+            error:
+              killReason === "timeout"
+                ? `Execution timed out after ${TIMEOUT_MS / 1000}s`
+                : `Output exceeded ${MAX_OUTPUT} byte limit`,
             executionTimeMs,
           });
           return;
@@ -131,21 +118,16 @@ export class Session {
       child.on("error", (err) => {
         clearTimeout(timer);
         try {
-          unlinkSync(scriptHostPath);
+          unlinkSync(scriptPath);
         } catch {
-          /* best-effort cleanup */
+          /* best-effort */
         }
-
-        const executionTimeMs = Date.now() - startTime;
-        console.error(
-          `[exec] session=${this.id} exec=${scriptId} SPAWN_ERROR error=${err.message} time=${executionTimeMs}ms`,
-        );
 
         resolve({
           stdout: "",
           stderr: "",
           error: `Failed to start Python: ${err.message}`,
-          executionTimeMs,
+          executionTimeMs: Date.now() - startTime,
         });
       });
 
@@ -157,9 +139,6 @@ export class Session {
     this.lastAccessedAt = Date.now();
     const safeName = basename(name).replace(/[^a-zA-Z0-9._-]/g, "_");
     writeFileSync(join(this.workspaceDir, safeName), data);
-    console.log(
-      `[session] session=${this.id} file_upload name=${safeName} size=${data.length}b`,
-    );
     return safeName;
   }
 
@@ -175,9 +154,11 @@ export class Session {
   }
 
   destroy(): void {
-    console.log(`[session] session=${this.id} destroyed`);
     try {
-      rmSync(join(SESSIONS_ROOT, this.id), { recursive: true, force: true });
+      rmSync(join(config.local.sessionsRoot, this.id), {
+        recursive: true,
+        force: true,
+      });
     } catch {
       /* best-effort */
     }

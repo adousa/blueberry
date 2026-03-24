@@ -1,4 +1,3 @@
-/** Result of executing code in the sandbox. Mirrors the Electron app's ExecutionResult. */
 export interface ExecutionResult {
   stdout: string;
   stderr: string;
@@ -21,4 +20,18 @@ export interface ListFilesResponse {
 export interface HealthResponse {
   status: string;
   activeSessions: number;
+  mode: string;
+  warmPods?: number;
+}
+
+/** Payload sent to the worker pod's /execute endpoint */
+export interface WorkerExecuteRequest {
+  code: string;
+  files?: Record<string, string>; // filename -> base64-encoded content
+}
+
+export interface PodInfo {
+  name: string;
+  ip: string;
+  createdAt: number;
 }

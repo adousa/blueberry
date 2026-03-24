@@ -1,7 +1,10 @@
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
-import { Session } from "./session.js";
-import { assertGVisorRuntime } from "./sandbox.js";
+import { config } from "./config.js";
+import { K8sSession } from "./session.js";
+import { LocalSession } from "./local-executor.js";
+import { WarmPoolManager } from "./pool.js";
+import { K8sClient } from "./k8s.js";
 import type {
   ExecuteRequest,
   HealthResponse,
@@ -9,38 +12,35 @@ import type {
   ListFilesResponse,
 } from "./types.js";
 
-// Refuse to start if not running under gVisor
-assertGVisorRuntime();
-
-const PORT = parseInt(process.env.PORT || "8080", 10);
-const HOST = process.env.HOST || "0.0.0.0";
-const SESSION_TIMEOUT_MS = parseInt(
-  process.env.SESSION_TIMEOUT_MS || "1800000",
-  10,
-); // 30 minutes
+type Session = K8sSession | LocalSession;
 
 const sessions = new Map<string, Session>();
+let pool: WarmPoolManager | null = null;
 
 const app = Fastify({ logger: true });
 
 await app.register(multipart, {
-  limits: {
-    fileSize: 50 * 1024 * 1024, // 50MB
-  },
+  limits: { fileSize: config.session.maxFilePayloadBytes },
 });
 
 // --- Health ---
 
 app.get("/health", async (): Promise<HealthResponse> => {
-  return { status: "ok", activeSessions: sessions.size };
+  return {
+    status: "ok",
+    activeSessions: sessions.size,
+    mode: config.mode,
+    warmPods: pool?.size,
+  };
 });
 
 // --- Sessions ---
 
 app.post("/sessions", async (_request, reply): Promise<CreateSessionResponse> => {
-  const session = new Session();
+  const session =
+    config.mode === "k8s" ? new K8sSession() : new LocalSession();
   sessions.set(session.id, session);
-  app.log.info(`Session created: ${session.id}`);
+  app.log.info(`Session created: ${session.id} (mode=${config.mode})`);
   reply.code(201);
   return { sessionId: session.id };
 });
@@ -74,8 +74,16 @@ app.post("/sessions/:id/execute", async (request, reply) => {
     return { error: "Missing 'code' in request body" };
   }
 
-  const result = await session.execute(code);
-  return result;
+  if (session instanceof K8sSession) {
+    if (!pool) {
+      reply.code(503);
+      return { error: "Warm pool not initialized" };
+    }
+    return session.execute(code, pool);
+  }
+
+  // Local mode
+  return (session as LocalSession).execute(code);
 });
 
 // --- Files ---
@@ -99,23 +107,26 @@ app.post("/sessions/:id/files", async (request, reply) => {
   return { name };
 });
 
-app.get("/sessions/:id/files", async (request, reply): Promise<ListFilesResponse | { error: string }> => {
-  const { id } = request.params as { id: string };
-  const session = sessions.get(id);
-  if (!session) {
-    reply.code(404);
-    return { error: "Session not found" };
-  }
+app.get(
+  "/sessions/:id/files",
+  async (request, reply): Promise<ListFilesResponse | { error: string }> => {
+    const { id } = request.params as { id: string };
+    const session = sessions.get(id);
+    if (!session) {
+      reply.code(404);
+      return { error: "Session not found" };
+    }
 
-  return { files: session.listFiles() };
-});
+    return { files: session.listFiles() };
+  },
+);
 
 // --- Idle session reaper ---
 
 const reaperInterval = setInterval(() => {
   const now = Date.now();
   for (const [id, session] of sessions) {
-    if (now - session.lastAccessedAt > SESSION_TIMEOUT_MS) {
+    if (now - session.lastAccessedAt > config.session.timeoutMs) {
       app.log.info(`Reaping idle session: ${id}`);
       session.destroy();
       sessions.delete(id);
@@ -127,10 +138,16 @@ const reaperInterval = setInterval(() => {
 
 async function shutdown(): Promise<void> {
   clearInterval(reaperInterval);
+
   for (const [id, session] of sessions) {
     session.destroy();
     sessions.delete(id);
   }
+
+  if (pool) {
+    await pool.shutdown();
+  }
+
   await app.close();
   process.exit(0);
 }
@@ -141,8 +158,20 @@ process.on("SIGINT", shutdown);
 // --- Start ---
 
 try {
-  await app.listen({ port: PORT, host: HOST });
-  app.log.info(`Sandbox service listening on ${HOST}:${PORT}`);
+  // Initialize warm pool in K8s mode
+  if (config.mode === "k8s") {
+    const k8sClient = new K8sClient();
+    pool = new WarmPoolManager(k8sClient);
+    await pool.start();
+    app.log.info("Warm pool initialized");
+  } else {
+    app.log.info("Running in local execution mode (no K8s)");
+  }
+
+  await app.listen({ port: config.server.port, host: config.server.host });
+  app.log.info(
+    `Sandbox controller listening on ${config.server.host}:${config.server.port} (mode=${config.mode})`,
+  );
 } catch (err) {
   app.log.error(err);
   process.exit(1);

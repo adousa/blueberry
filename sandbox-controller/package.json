@@ -1,5 +1,5 @@
 {
-  "name": "blueberry-sandbox-service",
+  "name": "blueberry-sandbox-controller",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "fastify": "^5.2.0",
-    "@fastify/multipart": "^9.0.0"
+    "@fastify/multipart": "^9.0.0",
+    "@kubernetes/client-node": "^1.0.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

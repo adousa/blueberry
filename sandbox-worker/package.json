@@ -1,11 +1,11 @@
 {
-  "name": "blueberry-sandbox-gateway",
+  "name": "blueberry-sandbox-worker",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx src/server.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

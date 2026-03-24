@@ -30,8 +30,11 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir \
     pandas numpy scipy openpyxl xlrd requests
 
-# Create sessions directory
-RUN mkdir -p /tmp/sandbox-sessions
+# Create non-root user
+RUN useradd -m -u 1001 -s /bin/bash worker
+
+# Create workspace directory
+RUN mkdir -p /workspace && chown worker:worker /workspace
 
 # Copy built service
 WORKDIR /app
@@ -41,8 +44,9 @@ COPY --from=builder /app/node_modules ./node_modules/
 
 ENV PORT=8080
 ENV VENV_PATH=/opt/venv
-ENV SESSIONS_ROOT=/tmp/sandbox-sessions
+ENV WORKSPACE_DIR=/workspace
 
+USER worker
 EXPOSE 8080
 
 CMD ["node", "dist/server.js"]
