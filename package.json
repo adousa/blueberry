@@ -18,7 +18,10 @@
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
     "build:mac": "electron-vite build && electron-builder --mac",
-    "build:linux": "electron-vite build && electron-builder --linux"
+    "build:linux": "electron-vite build && electron-builder --linux",
+    "sandbox:up": "docker compose up -d --build",
+    "sandbox:down": "docker compose down",
+    "sandbox:logs": "docker compose logs -f"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^2.0.17",
@@ -65,5 +68,6 @@
       "electron",
       "esbuild"
     ]
-  }
+  },
+  "packageManager": "pnpm@9.1.4+sha1.2432063d815cfa88fd9fef1d85a445e3f609851d"
 }

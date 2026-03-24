@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sandbox-controller
+  namespace: blueberry-sandbox
+  labels:
+    app: sandbox-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sandbox-controller
+  template:
+    metadata:
+      labels:
+        app: sandbox-controller
+    spec:
+      serviceAccountName: sandbox-controller
+      containers:
+        - name: controller
+          image: blueberry-sandbox-controller:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: EXECUTION_MODE
+              value: "k8s"
+            - name: K8S_NAMESPACE
+              value: "blueberry-sandbox"
+            - name: WORKER_IMAGE
+              value: "blueberry-sandbox-worker:latest"
+            - name: RUNTIME_CLASS_NAME
+              value: "gvisor"
+            - name: POOL_TARGET_SIZE
+              value: "3"
+            - name: POOL_MAX_SIZE
+              value: "10"
+            - name: SESSION_TIMEOUT_MS
+              value: "1800000"
+          resources:
+            limits:
+              memory: 512Mi
+              cpu: "500m"
+            requests:
+              memory: 256Mi
+              cpu: "250m"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30

@@ -2,7 +2,7 @@ import { BaseWindow, shell } from "electron";
 import { Tab } from "./Tab";
 import { TopBar } from "./TopBar";
 import { SideBar } from "./SideBar";
-import type { PythonSandbox } from "./sandbox/PythonSandbox";
+import type { ISandbox } from "../common/types";
 
 export class Window {
   private _baseWindow: BaseWindow;
@@ -12,7 +12,7 @@ export class Window {
   private _topBar: TopBar;
   private _sideBar: SideBar;
 
-  constructor(sandbox?: PythonSandbox) {
+  constructor(sandbox?: ISandbox) {
     this._baseWindow = new BaseWindow({
       width: 1000,
       height: 800,

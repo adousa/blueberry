@@ -1,0 +1,66 @@
+# Worker pods: deny all ingress except from the controller, deny all egress (no network for user code)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-worker-isolation
+  namespace: blueberry-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app: sandbox-worker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: sandbox-controller
+      ports:
+        - protocol: TCP
+          port: 8080
+  # No egress rules — all egress is denied
+  egress: []
+---
+# Controller: allow ingress from anywhere (Electron app connects externally),
+# allow egress to worker pods and K8s API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-controller-policy
+  namespace: blueberry-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app: sandbox-controller
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # Allow talking to worker pods
+    - to:
+        - podSelector:
+            matchLabels:
+              app: sandbox-worker
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Allow talking to K8s API server
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+    # Allow DNS resolution
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
