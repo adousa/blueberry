@@ -1,7 +1,7 @@
 import { ipcMain, WebContents } from "electron";
 import { basename } from "path";
 import type { Window } from "./Window";
-import type { PythonSandbox } from "./sandbox/PythonSandbox";
+import type { ISandbox } from "../common/types";
 
 function safeName(name: string): string {
   return basename(name).replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -9,9 +9,9 @@ function safeName(name: string): string {
 
 export class EventManager {
   private mainWindow: Window;
-  private sandbox: PythonSandbox | null;
+  private sandbox: ISandbox | null;
 
-  constructor(mainWindow: Window, sandbox?: PythonSandbox) {
+  constructor(mainWindow: Window, sandbox?: ISandbox) {
     this.mainWindow = mainWindow;
     this.sandbox = sandbox || null;
     this.setupEventHandlers();
@@ -282,13 +282,13 @@ export class EventManager {
           throw new Error("Invalid filename");
         }
         const buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-        sandbox.addFile(safe, buffer);
+        await sandbox.addFile(safe, buffer);
         return safe;
       }
     );
 
-    ipcMain.handle("sandbox-list-files", () => {
-      return sandbox.listFiles();
+    ipcMain.handle("sandbox-list-files", async () => {
+      return await sandbox.listFiles();
     });
 
     ipcMain.handle("sandbox-clear", async () => {

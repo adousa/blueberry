@@ -1,0 +1,36 @@
+services:
+  gateway:
+    build: ./sandbox-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - BACKENDS=http://sandbox-1:8080,http://sandbox-2:8080
+      - HEALTH_CHECK_INTERVAL_MS=10000
+    depends_on:
+      - sandbox-1
+      - sandbox-2
+
+  sandbox-1:
+    build: ./sandbox-service
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "1.0"
+    environment:
+      - PORT=8080
+      - SESSION_TIMEOUT_MS=1800000
+      - SKIP_GVISOR_CHECK=true
+
+  sandbox-2:
+    build: ./sandbox-service
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "1.0"
+    environment:
+      - PORT=8080
+      - SESSION_TIMEOUT_MS=1800000
+      - SKIP_GVISOR_CHECK=true

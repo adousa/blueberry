@@ -198,11 +198,8 @@ const CodeExecutionBlock: React.FC<{ execution: ToolExecution }> = ({
 // ─── Sandbox Loading Banner ───
 
 const STAGE_LABELS: Record<string, string> = {
-  "finding-python": "Detecting Python...",
-  "creating-venv": "Setting up Python environment...",
-  "installing-packages":
-    "Installing data analysis packages (first launch only)...",
-  starting: "Starting sandbox...",
+  connecting: "Connecting to sandbox service...",
+  ready: "Sandbox ready",
   error: "Sandbox error",
 };
 

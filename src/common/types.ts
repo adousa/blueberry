@@ -6,6 +6,23 @@ export interface ExecutionResult {
   executionTimeMs: number;
 }
 
+/** Progress stages for sandbox initialization. */
+export type SandboxProgressStage = "connecting" | "ready" | "error";
+
+/** Common interface for local and remote sandbox implementations. */
+export interface ISandbox {
+  execute(code: string): Promise<ExecutionResult>;
+  addFile(name: string, data: Buffer): Promise<void>;
+  listFiles(): Promise<string[]>;
+  reset(): Promise<void>;
+  destroy(): Promise<void>;
+  readonly isReady: boolean;
+  readonly pythonAvailable: boolean;
+  onProgress(
+    listener: (stage: SandboxProgressStage, detail?: string) => void,
+  ): void;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- tool IO is arbitrary JSON from the LLM
 type AnyJson = any;
 
